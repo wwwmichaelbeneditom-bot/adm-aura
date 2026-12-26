@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aura MBM — Painel Mãe (ADM)</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    :root {
+      --bg: #070a10;
+      --panel: #101724;
+      --card: #172133;
+      --text: #eef3ff;
+      --muted: #93a3c2;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --border: rgba(255,255,255,0.09);
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); }
+    header {
+      position: sticky; top: 0; z-index: 20;
+      display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+      padding: 12px 16px; background: rgba(7,10,16,0.94); border-bottom: 1px solid var(--border);
+    }
+    .brand { font-weight: 800; color: var(--accent); margin-right: auto; }
+    input, select, button {
+      border-radius: 10px; border: 1px solid var(--border);
+      background: var(--card); color: var(--text); padding: 8px 11px; font-size: 13px;
+    }
+    button { cursor: pointer; font-weight: 700; }
+    .ok { background: var(--ok); color: #052e16; border: none; }
+    .warn { background: var(--warn); color: #271700; border: none; }
+    .danger { background: var(--danger); color: #fff; border: none; }
+    main { max-width: 1060px; margin: 18px auto; padding: 0 14px 80px; display: grid; gap: 16px; }
+    .box { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px; display: grid; gap: 12px; }
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+    .item { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px; display: grid; gap: 8px; }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .pill { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: rgba(56,189,248,0.16); color: var(--accent); }
+    img.proof { max-width: 280px; border-radius: 8px; border: 1px solid var(--border); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">AURA MBM • PAINEL MÃE (ADM)</div>
+    <span id="adminStatus" class="muted">Não autenticado</span>
+    <button id="btnSound">🔊 Som</button>
+    <button id="btnLogout" style="display:none;">Sair</button>
+  </header>
+
+  <main>
+    <section class="box" id="loginBox">
+      <strong>Autenticação do Administrador</strong>
+      <div class="row">
+        <input id="email" type="email" placeholder="Email de ADM" />
+        <input id="password" type="password" placeholder="Palavra-passe" />
+        <button class="ok" id="btnLogin">Entrar no Painel Mãe</button>
+      </div>
+    </section>
+
+    <section class="box" id="panelBox" style="display:none;">
+      <div class="tabs">
+        <button data-tab="promos">🚀 Promoções (1 Clique)</button>
+        <button data-tab="posts">📰 Publicações</button>
+        <button data-tab="users">👥 Utilizadores & Cadastros</button>
+        <button data-tab="restricted">⛔ Banidos / Eliminados</button>
+      </div>
+
+      <div id="tab-promos" class="tab-content" style="display:grid; gap:10px;"></div>
+      <div id="tab-posts" class="tab-content" style="display:none; gap:10px;"></div>
+      <div id="tab-users" class="tab-content" style="display:none; gap:10px;"></div>
+      <div id="tab-restricted" class="tab-content" style="display:none; gap:10px;"></div>
+    </section>
+  </main>
+
+  <script>
+    const SUPABASE_URL = "https://SEU-PROJETO.supabase.co";
+    const SUPABASE_ANON_KEY = "SUA-ANON-KEY";
+    const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    let adminUser = null;
+
+    function playFuturisticTone() {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      [523.25, 783.99, 1046.5, 1567.98].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "triangle";
+        const start = ctx.currentTime + i * 0.14;
+        osc.frequency.setValueAtTime(freq, start);
+        osc.frequency.exponentialRampToValueAtTime(freq * 1.18, start + 0.25);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.exponentialRampToValueAtTime(0.14, start + 0.04);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.45);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.48);
+      });
+    }
+
+    function esc(s = "") {
+      return String(s).replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
+    }
+
+    document.querySelectorAll("[data-tab]").forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll(".tab-content").forEach(el => el.style.display = "none");
+        document.getElementById("tab-" + btn.dataset.tab).style.display = "grid";
+      };
+    });
+
+    async function checkAdmin() {
+      const { data: { user } } = await sb.auth.getUser();
+      if (!user) {
+        document.getElementById("loginBox").style.display = "grid";
+        document.getElementById("panelBox").style.display = "none";
+        document.getElementById("btnLogout").style.display = "none";
+        document.getElementById("adminStatus").textContent = "Não autenticado";
+        return;
+      }
+
+      const { data: profile } = await sb.from("profiles").select("is_admin, email").eq("id", user.id).single();
+      if (!profile?.is_admin) {
+        alert("Esta conta não tem privilégios de ADM.");
+        await sb.auth.signOut();
+        return;
+      }
+
+      adminUser = user;
+      document.getElementById("loginBox").style.display = "none";
+      document.getElementById("panelBox").style.display = "grid";
+      document.getElementById("btnLogout").style.display = "inline-block";
+      document.getElementById("adminStatus").textContent = `ADM: ${profile.email}`;
+      await loadAll();
+    }
+
+    async function loadAll() {
+      await Promise.all([loadPromos(), loadPosts(), loadUsers(), loadRestricted()]);
+    }
+
+    async function loadPromos() {
+      const { data } = await sb
+        .from("promotion_requests")
+        .select("*, posts(title, is_promoted, status), profiles(email, full_name)")
+        .order("created_at", { ascending: false });
+
+      const el = document.getElementById("tab-promos");
+      el.innerHTML = (data || []).map(r => `
+        <div class="item">
+          <div class="row">
+            <strong>${esc(r.posts?.title || "Anúncio")}</strong>
+            <span class="pill">${esc(r.status)}</span>
+            <span class="muted">por ${esc(r.profiles?.email || r.user_id)} | Ref: ${esc(r.payment_ref || "-")}</span>
+          </div>
+          ${r.proof_url ? `<a href="${r.proof_url}" target="_blank"><img class="proof" src="${r.proof_url}" alt="Comprovativo" /></a>` : ""}
+          <div class="row">
+            <button class="ok" onclick="approvePromo('${r.id}', '${r.post_id}')">✅ Aprovar & Impulsionar (1 Clique)</button>
+            <button class="danger" onclick="rejectPromo('${r.id}')">Rejeitar</button>
+          </div>
+        </div>
+      `).join("") || '<div class="muted">Sem pedidos de promoção.</div>';
+    }
+
+    async function loadPosts() {
+      const { data } = await sb.from("posts").select("*").order("created_at", { ascending: false }).limit(80);
+      const el = document.getElementById("tab-posts");
+      el.innerHTML = (data || []).map(p => `
+        <div class="item">
+          <div class="row">
+            <strong>${esc(p.title)}</strong>
+            <span class="pill">${esc(p.status)}</span>
+            ${p.is_promoted ? '<span class="pill">Patrocinado</span>' : ""}
+          </div>
+          <div class="muted">${esc(p.body || "")}</div>
+          <div class="row">
+            <button class="ok" onclick="setPostState('${p.id}', 'approved', ${p.is_promoted})">Aprovar</button>
+            <button class="warn" onclick="setPostState('${p.id}', 'approved', true)">Impulsionar Global</button>
+            <button class="danger" onclick="deletePost('${p.id}')">Eliminar</button>
+          </div>
+        </div>
+      `).join("") || '<div class="muted">Sem publicações.</div>';
+    }
+
+    async function loadUsers() {
+      const { data } = await sb.from("profiles").select("*").order("created_at", { ascending: false });
+      const el = document.getElementById("tab-users");
+      el.innerHTML = (data || []).map(u => `
+        <div class="item">
+          <div class="row">
+            <strong>${esc(u.full_name || "Sem nome")}</strong>
+            <span class="muted">${esc(u.email || "")}</span>
+            <span class="pill">${esc(u.account_status)}</span>
+            ${u.is_verified ? '<span class="pill">✓ Verificado</span>' : ""}
+          </div>
+          <div class="row">
+            <button class="ok" onclick="setUserStatus('${u.id}', 'active')">Aprovar Cadastro</button>
+            <button onclick="toggleVerify('${u.id}', ${!u.is_verified})">Alternar Verificado</button>
+            <button class="warn" onclick="setUserStatus('${u.id}', 'suspended')">Suspender</button>
+            <button class="warn" onclick="setUserStatus('${u.id}', 'blocked')">Bloquear</button>
+            <button class="danger" onclick="banUser('${u.id}', '${esc(u.email || "")}')">Banir</button>
+            <button class="danger" onclick="deleteUserPermanent('${u.id}', '${esc(u.email || "")}')">Eliminar Definitivamente</button>
+          </div>
+        </div>
+      `).join("") || '<div class="muted">Sem utilizadores.</div>';
+    }
+
+    async function loadRestricted() {
+      const { data } = await sb.from("restricted_accounts").select("*").order("created_at", { ascending: false });
+      const el = document.getElementById("tab-restricted");
+      el.innerHTML = (data || []).map(r => `
+        <div class="item">
+          <div class="row">
+            <strong>${esc(r.email)}</strong>
+            <span class="pill">${esc(r.restriction_type)}</span>
+            <span class="muted">${esc(r.notes || "")}</span>
+            <button class="ok" onclick="liftRestriction('${r.id}')">Permitir Re-aprovação Manual</button>
+          </div>
+        </div>
+      `).join("") || '<div class="muted">Sem contas restritas.</div>';
+    }
+
+    window.approvePromo = async (reqId, postId) => {
+      await sb.from("promotion_requests").update({ status: "approved", reviewed_by: adminUser.id, reviewed_at: new Date().toISOString() }).eq("id", reqId);
+      await sb.from("posts").update({ status: "approved", is_promoted: true, promoted_at: new Date().toISOString() }).eq("id", postId);
+      playFuturisticTone();
+      await loadAll();
+    };
+
+    window.rejectPromo = async (reqId) => {
+      await sb.from("promotion_requests").update({ status: "rejected", reviewed_by: adminUser.id, reviewed_at: new Date().toISOString() }).eq("id", reqId);
+      await loadPromos();
+    };
+
+    window.setPostState = async (id, status, is_promoted) => {
+      await sb.from("posts").update({ status, is_promoted }).eq("id", id);
+      playFuturisticTone();
+      await loadPosts();
+    };
+
+    window.deletePost = async (id) => {
+      await sb.from("posts").delete().eq("id", id);
+      await loadPosts();
+    };
+
+    window.setUserStatus = async (id, account_status) => {
+      await sb.from("profiles").update({ account_status, updated_at: new Date().toISOString() }).eq("id", id);
+      await loadUsers();
+    };
+
+    window.toggleVerify = async (id, is_verified) => {
+      await sb.from("profiles").update({ is_verified }).eq("id", id);
+      await loadUsers();
+    };
+
+    async function callModeration(targetUserId, email, action) {
+      const { data: { session } } = await sb.auth.getSession();
+      if (!session?.access_token) return alert("Sessão de ADM inválida.");
+
+      const res = await fetch(`${SUPABASE_URL}/functions/v1/admin-moderate-user`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${session.access_token}`
+        },
+        body: JSON.stringify({
+          targetUserId,
+          email,
+          action,
+          reason: "Ação do Painel Mãe"
+        })
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return alert(data.error || "Erro na moderação via Edge Function.");
+      playFuturisticTone();
+      await loadAll();
+    }
+
+    window.banUser = (id, email) => callModeration(id, email, "banned");
+    window.deleteUserPermanent = (id, email) => callModeration(id, email, "deleted_permanently");
+
+    window.liftRestriction = async (id) => {
+      await sb.from("restricted_accounts").delete().eq("id", id);
+      await loadRestricted();
+    };
+
+    document.getElementById("btnSound").onclick = playFuturisticTone;
+    document.getElementById("btnLogin").onclick = async () => {
+      const { error } = await sb.auth.signInWithPassword({
+        email: document.getElementById("email").value,
+        password: document.getElementById("password").value
+      });
+      if (error) return alert(error.message);
+      await checkAdmin();
+      playFuturisticTone();
+    };
+    document.getElementById("btnLogout").onclick = async () => {
+      await sb.auth.signOut();
+      await checkAdmin();
+    };
+
+    sb.channel("admin-realtime")
+      .on("postgres_changes", { event: "*", schema: "public", table: "promotion_requests" }, () => { loadPromos(); playFuturisticTone(); })
+      .on("postgres_changes", { event: "*", schema: "public", table: "profiles" }, () => { loadUsers(); playFuturisticTone(); })
+      .subscribe();
+
+    checkAdmin();
+  </script>
+</body>
+</html>
